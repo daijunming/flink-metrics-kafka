@@ -1,7 +1,6 @@
 package org.apache.flink.metrics.kafka;
 
 
-import org.apache.commons.lang3.StringUtils;
 import org.apache.flink.kafka.shaded.org.apache.kafka.clients.producer.*;
 import org.apache.flink.kafka.shaded.org.apache.kafka.common.serialization.StringSerializer;
 import org.apache.flink.metrics.*;
@@ -126,11 +125,27 @@ public class KafkaReporter implements MetricReporter, Scheduled {
                 metadata.put("job_name", variables.get("<job_name>"));
             }
 
-            String metric_name = fullMetricName.replace(metadata.get("hostName").toString().replace(".", "_") + ".", "");
-            metric_name = metric_name.replace(metadata.get("containerRule").toString() + ".", "");
-            metric_name = metric_name.replace(metadata.get("job_name").toString() + ".", "");
-            if ("taskmanager".equals(metadata.get("containerRule").toString())) {
-                metric_name = metric_name.replace(metadata.get("containerId").toString() + ".", "");
+            // 用当前指标自身的变量取 job 名；进程级指标（Status.JVM.* 等）此处为 null
+            String jobName = variables.get("<job_name>");
+
+            // 逐段裁剪前缀，每一步都做 null 保护，避免任一元数据缺失时该指标在注册阶段被 NPE 丢弃
+            String metric_name = fullMetricName;
+            Object host = metadata.get("hostname");
+            if (host != null) {
+                metric_name = metric_name.replace(host.toString().replace(".", "_") + ".", "");
+            }
+            Object containerRule = metadata.get("containerRule");
+            if (containerRule != null) {
+                metric_name = metric_name.replace(containerRule + ".", "");
+            }
+            if (jobName != null) {
+                metric_name = metric_name.replace(jobName + ".", "");
+            }
+            if ("taskmanager".equals(String.valueOf(containerRule))) {
+                Object containerId = metadata.get("containerId");
+                if (containerId != null) {
+                    metric_name = metric_name.replace(containerId + ".", "");
+                }
             }
             metadata.put(fullMetricName, metric_name);
 
@@ -188,7 +203,7 @@ public class KafkaReporter implements MetricReporter, Scheduled {
             try {
                 Object value = gauge.getValue();
                 if (value instanceof Number) {
-                    MetricData data = new MetricData(name, "gauge", value, timestamp, metadata);
+                    MetricData data = new MetricData(name, "gauge", sanitizeNumber(value), timestamp, metadata);
                     offerMetricData(data);
                 }
             } catch (Exception e) {
@@ -205,11 +220,11 @@ public class KafkaReporter implements MetricReporter, Scheduled {
                 histogramData.put("count", stats.size());
                 histogramData.put("min", stats.getMin());
                 histogramData.put("max", stats.getMax());
-                histogramData.put("mean", stats.getMean());
-                histogramData.put("stddev", stats.getStdDev());
-                histogramData.put("p50", stats.getQuantile(0.5));
-                histogramData.put("p95", stats.getQuantile(0.95));
-                histogramData.put("p99", stats.getQuantile(0.99));
+                histogramData.put("mean", sanitizeNumber(stats.getMean()));
+                histogramData.put("stddev", sanitizeNumber(stats.getStdDev()));
+                histogramData.put("p50", sanitizeNumber(stats.getQuantile(0.5)));
+                histogramData.put("p95", sanitizeNumber(stats.getQuantile(0.95)));
+                histogramData.put("p99", sanitizeNumber(stats.getQuantile(0.99)));
 
                 MetricData data = new MetricData(name, "histogram", histogramData, timestamp, metadata);
                 offerMetricData(data);
@@ -224,7 +239,7 @@ public class KafkaReporter implements MetricReporter, Scheduled {
             try {
                 Map<String, Object> meterData = new HashMap<>();
                 meterData.put("count", meter.getCount());
-                meterData.put("rate", meter.getRate());
+                meterData.put("rate", sanitizeNumber(meter.getRate()));
 
                 MetricData data = new MetricData(name, "meter", meterData, timestamp, metadata);
                 offerMetricData(data);
@@ -240,6 +255,24 @@ public class KafkaReporter implements MetricReporter, Scheduled {
         if (!metricQueue.offer(data)) {
             LOG.debug("指标队列已满，丢弃指标: {}", data.getMetricName());
         }
+    }
+
+    /**
+     * 将 NaN / Infinity 归一化为 null，避免 Jackson 默认（QUOTE_NON_NUMERIC_NUMBERS）
+     * 把它们序列化成无意义的 "NaN"/"Infinity" 字符串。
+     * 典型来源：Kafka 连接器指标在无样本、或该 subtask 未分配到分区时返回 NaN
+     * （如 records-lag-max）；直方图无样本时 mean/stddev/分位数为 0/0=NaN。
+     */
+    private static Object sanitizeNumber(Object value) {
+        if (value instanceof Double) {
+            double d = (Double) value;
+            return (Double.isNaN(d) || Double.isInfinite(d)) ? null : value;
+        }
+        if (value instanceof Float) {
+            float f = (Float) value;
+            return (Float.isNaN(f) || Float.isInfinite(f)) ? null : value;
+        }
+        return value;
     }
 
     // === 处理线程 ===

@@ -17,7 +17,7 @@
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
         <!-- Version properties -->
-        <flink.version>1.13.3</flink.version>
+        <flink.version>1.19.2</flink.version>
         <kafka.version>3.6.0</kafka.version>
         <jackson.version>2.15.2</jackson.version>
         <slf4j.version>1.7.36</slf4j.version>
@@ -42,8 +42,8 @@
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-runtime_2.11</artifactId>
-            <version>1.13.3</version>
+            <artifactId>flink-runtime</artifactId>
+            <version>${flink.version}</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
@@ -54,8 +54,8 @@
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-sql-connector-kafka_2.11</artifactId>
-            <version>${flink.version}</version>
+            <artifactId>flink-sql-connector-kafka</artifactId>
+            <version>3.3.0-1.19</version>
             <scope>provided</scope>
         </dependency>
         <!-- Logging Dependencies (provided scope) -->
